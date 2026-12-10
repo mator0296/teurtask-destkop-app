@@ -20,13 +20,8 @@
 # tools/release/upload-r2.sh: binarios y firmas, releases.json (indice de versiones que leen la web
 # y la nativa) y, si la version no es anterior a la del feed, latest-native.json (el feed del
 # updater: https://descargas.teurtask.com/latest-native.json). Sin pasos manuales: toda release
-# que se sube se aprueba sola (decision de 2026-11-11).
-#
-# Puente: la unica release de GitHub es `feed` (marcada latest, creada una vez a mano) y tiene SOLO
-# latest-native.json. Las apps <= 2.0.18 leen
-# github.com/mator0296/teurtask-destkop-app/releases/latest/download/latest-native.json, asi que
-# cuando el feed avanza se reemplaza ahi tambien (con URLs de R2). Desde la 2.0.19 las apps leen el
-# feed de R2 y el puente queda quieto.
+# que se sube se aprueba sola (decision de 2026-11-11). No se crean releases en GitHub: toda la
+# distribucion de binarios y el feed viven solo en Cloudflare R2 (https://descargas.teurtask.com).
 #
 # A mano, sin publicar (compila, prueba, firma y verifica las firmas; deja los artefactos):
 #   gh workflow run native-release.yml -R mator0296/teurtask-destkop-app -f ref=<sha del espejo>
@@ -34,7 +29,7 @@
 #
 # Secrets: SOURCE_TOKEN, TAURI_SIGNING_PRIVATE_KEY (contenido de teurtask-updater.key),
 # TAURI_SIGNING_PRIVATE_KEY_PASSWORD, R2_ACCESS_KEY_ID y R2_SECRET_ACCESS_KEY (token S3 de R2
-# acotado al bucket). Variable: R2_ACCOUNT_ID. El puente usa el GITHUB_TOKEN de este repo.
+# acotado al bucket). Variable: R2_ACCOUNT_ID.
 #
 # Video embebido (GStreamer, feature `video`): Linux enlaza el del sistema (deb/rpm lo declaran;
 # la AppImage lleva un shim para arrancar sin el); Windows instala la version oficial MSVC,
@@ -76,7 +71,6 @@ concurrency:
 
 env:
   SRC_REPO: mator0296/teurtask-desktop
-  RELEASE_REPO: mator0296/teurtask-destkop-app
   OPUS_STATIC: "1"
   CMAKE_POLICY_VERSION_MINIMUM: "3.5"
   TEURTASK_UPDATER_ENDPOINT: https://descargas.teurtask.com/latest-native.json
@@ -472,8 +466,6 @@ jobs:
     needs: [linux, windows]
     runs-on: ubuntu-22.04
     timeout-minutes: 30
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -523,7 +515,6 @@ jobs:
       # Orden dentro de upload-r2.sh: binarios, releases.json y al final el feed, asi las apps nunca
       # leen un feed que apunte a algo sin subir. No pisa el feed con una version anterior.
       - name: Publicar en R2
-        id: r2
         if: inputs.publish && steps.exists.outputs.exists != 'true'
         shell: bash
         env:
@@ -534,20 +525,3 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/release/upload-r2.sh "$V" artifacts
-          if [ -f artifacts/.feed-updated ]; then
-            echo "feed=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      # Puente para las apps <= 2.0.18, que leen el feed de la release `feed` de este repo.
-      - name: Puente de GitHub
-        if: steps.r2.outputs.feed == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if gh release view feed -R "$RELEASE_REPO" >/dev/null 2>&1; then
-            gh release upload feed artifacts/latest-native.json --clobber -R "$RELEASE_REPO"
-          else
-            echo "::warning::no existe la release 'feed' en ${RELEASE_REPO}: el puente no se actualizo"
-          fi
